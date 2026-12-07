@@ -549,6 +549,9 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async getMessage(key: proto.IMessageKey, full = false) {
+    const ownJids = [this.client?.user?.id, this.client?.user?.lid].map(jidNormalizedUser).filter(Boolean);
+    const selfRetry = !full && key.fromMe && key.participant && ownJids.includes(jidNormalizedUser(key.remoteJid));
+    if (selfRetry && !ownJids.includes(jidNormalizedUser(key.participant))) return undefined;
     try {
       // Use raw SQL to avoid JSON path issues
       const webMessageInfo = (await this.prismaRepository.$queryRaw`
@@ -560,24 +563,29 @@ export class BaileysStartupService extends ChannelStartupService {
       if (full) {
         return webMessageInfo[0];
       }
-      if (webMessageInfo[0].message?.pollCreationMessage) {
-        const messageSecretBase64 = webMessageInfo[0].message?.messageContextInfo?.messageSecret;
+      // A self-chat retry can arrive after the socket cache expires, with only our phone or LID as its address.
+      const stored = selfRetry
+        ? webMessageInfo.find((m) => m.key?.fromMe && ownJids.includes(jidNormalizedUser(m.key.remoteJid)))
+        : webMessageInfo[0];
+      if (selfRetry && !stored?.message) return undefined;
+      if (stored.message?.pollCreationMessage) {
+        const messageSecretBase64 = stored.message?.messageContextInfo?.messageSecret;
 
         if (typeof messageSecretBase64 === 'string') {
           const messageSecret = Buffer.from(messageSecretBase64, 'base64');
 
           const msg = {
             messageContextInfo: { messageSecret },
-            pollCreationMessage: webMessageInfo[0].message?.pollCreationMessage,
+            pollCreationMessage: stored.message?.pollCreationMessage,
           };
 
           return msg;
         }
       }
 
-      return webMessageInfo[0].message;
+      return stored.message;
     } catch {
-      return { conversation: '' };
+      return selfRetry ? undefined : { conversation: '' };
     }
   }
 

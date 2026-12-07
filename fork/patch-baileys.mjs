@@ -36,6 +36,26 @@ const patch = (path, mark, edits, name) => {
   console.log("Baileys " + name + " patch applied.");
 };
 
+const SELF_CHAT = "/* fork: self-chat delivery */";
+patch("Socket/messages-send.js", SELF_CHAT, [
+  ["const sessionDevices = await getUSyncDevices([senderIdentity, jid], true, false);",
+    SELF_CHAT + "\n                        const accounts = senderIdentity === jid ? [jid] : [senderIdentity, jid];\n" +
+    "                        const sessionDevices = await getUSyncDevices(accounts, useUserDevicesCache, false);"],
+  ["            else {\n                // ADDRESSING CONSISTENCY:",
+    "            else if (isRetryResend) {\n" +
+    "                // The targeted enc node below already carries this device's copy.\n" +
+    "                await assertSessions([participant.jid]);\n" +
+    "            }\n            else {\n                // ADDRESSING CONSISTENCY:"],
+  ["else if (areJidsSameUser(participant.jid, meId)) {",
+    "else if (areJidsSameUser(participant.jid, isLidUser(participant.jid) ? meLid : meId)) {"],
+], "self-chat delivery");
+
+patch("Socket/messages-recv.js", SELF_CHAT, [
+  ["const remoteJid = !isNodeFromMe || isJidGroup(attrs.from) ? attrs.from : attrs.recipient;",
+    SELF_CHAT + "\n        const selfRetry = attrs.type === 'retry' && !attrs.participant && isNodeFromMe && (isLidUser(attrs.from) || isPnUser(attrs.from));\n" +
+    "        const remoteJid = !isNodeFromMe || isJidGroup(attrs.from) ? attrs.from : (attrs.recipient || (selfRetry ? jidNormalizedUser(attrs.from) : undefined));"],
+], "self-chat retry receipt");
+
 const STATUS = "/* fork: ack <status> */";
 patch("Socket/messages-recv.js", STATUS, [
   ["    const makeOfflineNodeProcessor = () => {",
