@@ -1,10 +1,8 @@
 # stable branch
 
-Evolution API release tags with fixes on top (currently `2.3.7`):
+Evolution API release tags with fixes on top (currently `2.3.7` with Baileys `7.1.1`):
 
-- `fork/patch-baileys.mjs` (run by the Dockerfile): Baileys acks WhatsApp's `<status>` stanzas, so the socket no longer
-  drops every 50 minutes and turns deaf; a failing offline node no longer stalls the offline queue.
-  It also asks the phone to upload media again when WhatsApp's CDN answers 403/404/410 (Baileys read the wrong error field and skipped 403, which expired media gets).
+- Baileys 7.1.1 acknowledges status stanzas and processes the offline queue. The fork requests a fresh media upload when the CDN returns 403, 404 or 410.
 - Self-chat replies reach each device once. The primary phone can request a missing reply without a recipient attribute.
   A linked device retry carries one encrypted copy addressed to that device. After applying the patch, run
   `node --test fork/self-chat.test.mjs` on Node 24 to check delivery with a simulated phone.
@@ -32,29 +30,9 @@ Evolution API release tags with fixes on top (currently `2.3.7`):
 Baileys changes live in `fork/patch-baileys.mjs`: each edit names the exact code it replaces, and the Docker build stops
 with `Baileys <name> patch: expected code not found` when a Baileys upgrade moves it. Re-check each one on upgrade.
 
-- **Own-account protocol messages** (patches `own-account protocol messages`, `own-account history state`,
-  `placeholder request`). Baileys rc.9 acted on history-sync notifications, app-state key shares, LID migration mappings
-  and placeholder-resend answers from *any* sender: a stranger could inject a "message" in any customer's name (the
-  answer's inner `WebMessageInfo` became `messages.upsert`), plant LID <-> number mappings (what `resolveLid`/`lidJid`
-  return), push app-state keys, start the initial-sync state machine or make us download a "history" blob from his host.
-  These four types are now honoured only from our own account: `fromMe`, or a peer stanza whose server-set `from` is our
-  own JID/LID (rc.9 leaves `fromMe` false for those, so a plain `fromMe` check would also drop the phone's real history).
-  A placeholder answer is used only for a message id this session asked the phone for (`requestPlaceholderResend` records
-  it for an hour). Upstream master has the same four-type guard and sets `fromMe` on self peer stanzas
-  (`src/Utils/process-message.ts` `SELF_ONLY_TYPES`, `src/Utils/decode-wa-message.ts`); drop this patch when upgrading to it,
-  but keep the "asked for" check, which upstream does not have. All other writers of the LID store use server-set stanza
-  attributes or USync answers.
-- **Media downloads** (patch `media download`). Baileys used the sender's `url` when it started with the media host and
-  otherwise `https://mmg.whatsapp.net` + `directPath`, so `directPath: "@evil.host/x"` or `".evil.host/x"` fetched another
-  host (and Evolution's retry built the same string itself); `fetch` had no time limit and the buffer no size limit. Now a
-  download goes only to `https://mmg.whatsapp.net` (parsed: no userinfo, port, IP literal or other host; a foreign `url` is
-  ignored in favour of a `directPath` starting with `/`), else `400 Media location is not a WhatsApp media path` before any
-  request. Message media is capped at `MEDIA_DOWNLOAD_MAX_MB` (default 20) with the HTTP body cancelled at the cap (`413`)
-  and limited to 60 s (`408`); history and app-state blobs (own phone / WhatsApp's server) are not capped. An error on the
-  HTTP body now reaches the reader (before, an aborted body left the reader waiting forever). This covers
-  `getBase64FromMediaMessage`, the re-upload path (the phone's new `directPath` is checked again), S3/webhook-base64 and the
-  chatbots. `getBase64FromMediaMessage` no longer waits 5 s to retry a 400/413. Upstream has no such check (later
-  versions even take the host from the sender's `url`; WhiskeySockets/Baileys#2778, #2900).
+- Baileys restricts history, app-state key shares, LID migrations and placeholder responses to the paired account. The fork also checks the sender before changing chat sync state and accepts placeholder responses only for message IDs requested by this socket.
+- Downloads in this fork use `mmg.whatsapp.net`. Baileys verifies the media MAC for full downloads and forwards transport errors. The fork bounds ordinary media to 60 seconds and `MEDIA_DOWNLOAD_MAX_MB` (default 20 MiB). History and app-state blobs keep their existing limits.
+- On a retry cache miss Evolution checks the stored message direction and chat before replaying it. Its own phone number and LID both identify the self-chat.
 - **Edits and deletes** (`MESSAGES_EDITED`, `MESSAGES_DELETE`). The target id comes from the sender, so the event must be
   checked against the carrier, which WhatsApp's server sets:
   - `MESSAGES_EDITED` is sent only for `MESSAGE_EDIT` and `REVOKE` and now carries `sender: { remoteJid, remoteJidAlt,

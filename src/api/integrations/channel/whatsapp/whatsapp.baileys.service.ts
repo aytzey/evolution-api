@@ -550,7 +550,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private async getMessage(key: proto.IMessageKey, full = false) {
     const ownJids = [this.client?.user?.id, this.client?.user?.lid].map(jidNormalizedUser).filter(Boolean);
-    const selfRetry = !full && key.fromMe && key.participant && ownJids.includes(jidNormalizedUser(key.remoteJid));
+    const retry = !full && key.fromMe && !!key.participant;
+    const selfRetry = retry && ownJids.includes(jidNormalizedUser(key.remoteJid));
     if (selfRetry && !ownJids.includes(jidNormalizedUser(key.participant))) return undefined;
     try {
       // Use raw SQL to avoid JSON path issues
@@ -563,11 +564,15 @@ export class BaileysStartupService extends ChannelStartupService {
       if (full) {
         return webMessageInfo[0];
       }
-      // A self-chat retry can arrive after the socket cache expires, with only our phone or LID as its address.
-      const stored = selfRetry
-        ? webMessageInfo.find((m) => m.key?.fromMe && ownJids.includes(jidNormalizedUser(m.key.remoteJid)))
+      // A cache miss may only replay a message sent to the chat that requested it.
+      const stored = retry
+        ? webMessageInfo.find(({ key: target }) => {
+            if (!target?.fromMe) return false;
+            if (selfRetry) return ownJids.includes(jidNormalizedUser(target.remoteJid));
+            return this.sameAuthor(key, target);
+          })
         : webMessageInfo[0];
-      if (selfRetry && !stored?.message) return undefined;
+      if (retry && !stored?.message) return undefined;
       if (stored.message?.pollCreationMessage) {
         const messageSecretBase64 = stored.message?.messageContextInfo?.messageSecret;
 
@@ -585,7 +590,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       return stored.message;
     } catch {
-      return selfRetry ? undefined : { conversation: '' };
+      return retry ? undefined : { conversation: '' };
     }
   }
 

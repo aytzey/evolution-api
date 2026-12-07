@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import pino from 'pino';
 
-// Run rc.9's send and receipt handlers with a local transport and synthetic identities.
+// Run Baileys' send and receipt handlers with a local transport and synthetic identities.
 const hook = registerHooks({ resolve(name, context, next) {
   if (name === './newsletter.js' && context.parentURL?.endsWith('/Socket/messages-send.js')) {
     return { url: 'data:text/javascript,export const makeNewsletterSocket = config => config.transport', shortCircuit: true };
@@ -30,7 +30,8 @@ function fixture() {
     shouldIgnoreJid: () => false, patchMessageBeforeSending: msg => msg,
     getMessage: async () => undefined,
     transport: {
-      ev, ws, processingMutex: { mutex: fn => fn() },
+      ev, ws, serverProps: {}, receiptMutex: { mutex: (_jid, fn) => fn() },
+      registerSocketEndHandler() {}, registerConnectionEndHandler() {},
       authState: { creds: { me: account, account: {} }, keys: {
         transaction: fn => fn(), get: async () => ({}), set: async () => {},
       } },
@@ -42,7 +43,8 @@ function fixture() {
       },
       signalRepository: {
         jidToSignalProtocolAddress: jid => jid, validateSession: async () => ({ exists: true }),
-        lidMapping: { getLIDsForPNs: async () => [] },
+        getSessionInfo: async () => null,
+        lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null, getLIDsForPNs: async () => [] },
         encryptMessage: async ({ data }) => ({ type: 'msg', ciphertext: data }),
       },
       query: async () => ({ tag: 'iq', attrs: {}, content: [] }),
